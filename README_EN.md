@@ -2,9 +2,9 @@
 
 **English** | [简体中文](./README.md)
 
-No way Mihaly only gets eight slots, so I gave Trigger his real plane back.
+No way Mihaly only gets eight part slots. Now it's a fairer fight.
 
-The campaign hangar now has three pages, 24 parts total, eight per page. F7 flips between them. Fill the page you're on and it jumps to one with room. BODY, ARMS and MISC still get 90 points each, shared across all three pages.
+The campaign hangar now has 24 slots, eight per page. Press F7 to switch pages. Fill a page and it jumps to the next one with room. BODY, ARMS and MISC each get 90 points.
 
 ## Installation
 
