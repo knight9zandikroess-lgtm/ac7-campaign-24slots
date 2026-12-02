@@ -8,6 +8,6 @@
 
 ## 安装
 
-1. [下载 Windows 版 ZIP](https://github.com/knight9zandikroess-lgtm/ac7-campaign-16slots/releases/download/v0.4.0/Mihaly-behind-me-v0.4.0-Windows-x64.zip)。先退游戏。Steam 库里右键《皇牌空战 7》→ 管理 → 浏览本地文件，把压缩包整个解到这个目录。解压完，`Setup-AC7-Steam.cmd` 要和 `Ace7Game.exe` 放在同一层。
+1. [下载 Windows 版 ZIP](https://github.com/knight9zandikroess-lgtm/ac7-campaign-24slots/releases/download/v0.4.0/Mihaly-behind-me-v0.4.0-Windows-x64.zip)。先退游戏。Steam 库里右键《皇牌空战 7》→ 管理 → 浏览本地文件，把压缩包整个解到这个目录。解压完，`Setup-AC7-Steam.cmd` 要和 `Ace7Game.exe` 放在同一层。
 2. 双击 `Setup-AC7-Steam.cmd`。它会按你的安装路径生成一行启动参数，然后试着复制到剪贴板。打开 Steam 游戏属性 → 通用 → 启动选项，整行粘进去，引号和末尾的 `%command%` 别删。
 3. 从 Steam 直接启动就行，不用装 Python。进战役机库打开「选择零件」，看到 `/24` 就是生效了
