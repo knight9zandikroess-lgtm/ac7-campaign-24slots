@@ -165,12 +165,65 @@ function previewFrom(s,source){
     if(source)Memory.copy(copy,source,0x38);
     copy.writeS32(s.plane);
     // This small renderer displays committed parts. The stock hover preview and first-page
-    // capacity must never be mistaken for the authoritative two-page budget.
+    // capacity must never be mistaken for the authoritative three-page budget.
     copy.add(0xc).writeS32(-1);
     const ids=s.book.pageSlots().filter(Boolean);
     for(let i=0;i<8;i++)copy.add(0x10+i*4).writeS32(ids[i]??-1);
     copy.add(0x30).writeS32(ids.length);
     return copy;
+}
+// Compact summary is also used outside the picker. Only draw for a verified
+// campaign, its currently selected model, and the compact UMG widget class.
+// This branch does not need a live picker widget, including on cold entry.
+let compactClassName=null, lastSummary='',lastSummaryError='';
+function compactPartsPane(pane){
+    if(!compactClassName){
+        compactClassName=Memory.alloc(8);
+        makeName(compactClassName,Memory.allocUtf16String('HangarAircraftPartsInfoSlot_C'),1);
+    }
+    const cls=pane.add(0x10).readPointer();
+    return !cls.isNull() && cls.add(0x18).readU32()===compactClassName.readU32() &&
+        cls.add(0x1c).readU32()===compactClassName.add(4).readU32();
+}
+function standbyDraw(plane,model,pane){
+    if(plane===null || !fleet.matchesModel(plane,model,config.baseModels) || !compactPartsPane(pane))return null;
+    const b=fleet.forPlane(plane);
+    if(!b.saved)return null;
+    const view=b.standbyView(ownedParts(worldGI()));
+    // Resolve ALL text targets before presenting anything. No writes into GI,
+    // aircraft data, sidecars, or old picker widgets.
+    const title=named(named(pane,'PartsTotal'),'PartsLabelTotal');
+    const rows=['Body','Arms','Misc'].map(tag=>{
+        const row=named(pane,'PartsSlot'+tag);
+        return [named(row,'TotalSlot'),named(row,'MaxSlot')];
+    });
+    if(title.isNull()||rows.some(pair=>pair.some(label=>label.isNull())))return null;
+    return {view,title,rows,plane,model};
+}
+function standbyPreview(source,view){
+    const copy=Memory.alloc(0x38);Memory.copy(copy,source,0x38);
+    copy.add(0xc).writeS32(-1);
+    for(let i=0;i<8;i++)copy.add(0x10+i*4).writeS32(view.icons[i]??-1);
+    copy.add(0x30).writeS32(view.icons.length);
+    return copy;
+}
+function standbyLabels(draw){
+    const {view,title,rows,plane}=draw;
+    const more=view.extra?' | +'+view.extra:'';
+    setLabel(title,'[ PARTS '+view.count+'/'+SLOT_COUNT+more+' ]');
+    rows.forEach(([used,max],i)=>{
+        setLabel(used,String(view.costs[i]).padStart(2,'0'));
+        setLabel(max,String(CATEGORY_LIMITS[i]));
+    });
+    const stamp=[plane,view.count,...view.costs,...view.icons].join(',');
+    if(stamp!==lastSummary){
+        lastSummary=stamp;
+        event('standby-parts',{plane,shown:view.icons,total:view.count,extra:view.extra,costs:view.costs});
+    }
+}
+function summaryWarning(e){
+    const detail=String(e);
+    if(detail!==lastSummaryError){lastSummaryError=detail;event('standby-ui-warning',{detail});}
 }
 const budgetWidgets=[['Body','BODY'],['Arms','ARMS'],['Misc','MISC']];
 let maskedGauge=null;
@@ -253,12 +306,12 @@ Interceptor.attach(at(0x6cf950),{
                 try{book.open(stock,owned);}catch(e){
                     incompatibleProfiles.add(plane);screen=null;event('aircraft-profile-skipped',{plane,reason:String(e)});return;
                 }
-                if(previous===1)book.flip();
-                const resumeOnSecond=!same&&book.advanceIfFirstFull();
+                book.setPage(previous);
+                const autoOnEntry=!same&&book.advanceIfPageFull();
                 screen={widget:w,gi,plane,mission,book,thread:this.threadId,touched:now(),dirty:true,preview:null,loggedMode:true,changed:false,autoAdvancePending:false};
                 pendingFlip=false;devSelection=null;
                 event('menu-ready',{plane,airframe:config.aircraft[plane],page:book.page+1,slots:book.slots.slice(),caps:CATEGORY_LIMITS,owned:telemetry?[...owned]:owned.size,stock});
-                if(resumeOnSecond)pageChanged(screen,'first-page-already-full');
+                if(autoOnEntry)pageChanged(screen,'page-already-full');
                 // Prevent an F7 held prior to entering the menu from flipping on its first frame.
                 keyHeld=(getKey(0x76)&0x8000)!==0;
             }
@@ -289,7 +342,7 @@ Interceptor.attach(at(0x6cf950),{
                     if(s.widget.add(0x3b0).readU8()!==1||s.widget.add(0x3c5).readU8()!==0||
                        campaignPlane(s.gi)!==s.plane||s.gi.add(0x4d8).readS32()!==s.mission)return;
                     // The stock picker has finished handling the confirmed edit on the old page.
-                    if(auto&&s.book.advanceIfFirstFull())pageChanged(s,'first-page-filled');
+                    if(auto&&s.book.advanceIfPageFull())pageChanged(s,'page-filled');
                     s.dirty=false;refresh(s);
                 }catch(e){fail('refresh',e);}
             }
@@ -330,7 +383,7 @@ Interceptor.replace(at(0x3d0d40),new NativeCallback(function(gi,id){
         const result=book.toggle(id);
         if(!result.ok){if(telemetry)event('toggle-rejected',{id,reason:result.why});return 0;}
         s.changed=true;markChanged(s);
-        if(result.kind==='equip'&&book.page===0)s.autoAdvancePending=true;
+        if(result.kind==='equip')s.autoAdvancePending=true;
         event('slot-edit',{plane:s.plane,part:id,kind:result.kind,slot:result.slot,page:book.page+1,slots:book.slots.slice(),used:book.budgetView().rows.map(x=>x.used)});
         return 1;
     }catch(e){fail('toggle',e);return 0;}
@@ -351,6 +404,16 @@ Interceptor.attach(at(0x6eae70),{
         if(args[0].isNull()||args[1].isNull()||(screen&&screen.inManualPaint))return;
         const from=rel(this.returnAddress);
         if(from!==0x6ee612 && from!==0x6eecad)return;
+        if(!shadowTrusted||fatal)return;
+        try {
+            const gi=worldGI(),plane=campaignPlane(gi);
+            const draw=standbyDraw(plane,args[1].readS32(),args[0]);
+            if(draw){
+                this.privatePreview=standbyPreview(args[1],draw.view);
+                this.standby=draw;args[1]=this.privatePreview;args[2]=ptr(0);
+                return;
+            }
+        } catch(e){summaryWarning(e);return;}
         try {
             const s=screen, pane=args[0];
             if(!active(s)||s.thread!==this.threadId||campaignPlane(s.gi)!==s.plane||
@@ -365,6 +428,12 @@ Interceptor.attach(at(0x6eae70),{
         } catch(e){fail('preview',e);}
     },
     onLeave(){
+        if(this.standby){
+            try {if(!fatal&&shadowTrusted&&campaignPlane(worldGI())===this.standby.plane)
+                standbyLabels(this.standby);}
+            catch(e){summaryWarning(e);}
+            return;
+        }
         const s=this.drawState;
         if(!s||s!==screen||fatal||!shadowTrusted)return;
         try{if(campaignPlane(s.gi)===s.plane)paintCampaignBudget(s,this.drawPane);}
@@ -406,9 +475,9 @@ Interceptor.attach(at(0x84ee40),{
                 incompatibleProfiles.add(selected);event('aircraft-profile-skipped',{plane:selected,reason:String(e)});return;
             }
             if(parts===null)return;
-            const ids=Memory.alloc(64), first=Memory.alloc(32), subset=parts.filter(Boolean).slice(0,8), c=Memory.alloc(0x28);
+            const ids=Memory.alloc(parts.length*4), first=Memory.alloc(32), subset=parts.filter(Boolean).slice(0,8), c=Memory.alloc(0x28);
             Memory.copy(c,args[1],0x28);
-            for(let i=0;i<16;i++)ids.add(i*4).writeS32(parts[i]||-1);
+            for(let i=0;i<parts.length;i++)ids.add(i*4).writeS32(parts[i]||-1);
             for(let i=0;i<8;i++)first.add(i*4).writeS32(subset[i]||-1);
             c.add(0x18).writePointer(first);c.add(0x20).writeS32(subset.length);c.add(0x24).writeS32(8);
             this.current={plane:selected,obj:args[0],ids,first,c,parts,seen:[],perPart:[],seq:++historyCounter,previous:null};
@@ -421,7 +490,7 @@ Interceptor.attach(at(0x84ee40),{
         try {
             const final=telemetry?fullStats(c.obj):{};
             if(telemetry && c.previous)c.perPart.push({id:c.previous.part,keys:deltaStats(c.previous.stats,final)});
-            if(c.seen.length!==16)throw Error('unexpected number of applied part slots');
+            if(c.seen.length!==SLOT_COUNT || c.parts.some((id,i)=>(id||-1)!==c.seen[i]))throw Error('unexpected applied part slots or order');
             event('sortie-applied',{plane:c.plane,airframe:config.aircraft[c.plane],seq:c.seq,ids:c.seen,perPart:telemetry?c.perPart:undefined,stats:telemetry?final:undefined});
         }catch(e){fail('effect',e);}
     }
@@ -432,7 +501,7 @@ Interceptor.attach(at(0x84f740),function(){
     try {
         if(!c.seen.length) {
             if(c.obj.add(0x48).readU8()!==0||this.context.rbp.toInt32()!==8||!this.context.rsi.equals(c.obj.add(0x4c)))return;
-            this.context.rsi=c.ids;this.context.rbp=ptr(16);
+            this.context.rsi=c.ids;this.context.rbp=ptr(c.parts.length);
         }
         const id=this.context.rsi.readS32();c.seen.push(id);
         if(telemetry){
@@ -452,4 +521,4 @@ rpc.exports={
         devSelection=id;return true;
     },
 };
-event('runtime-ready',{build:'campaign-fleet-0.3-autopage',airframes:fleet.allowed.size,caps:CATEGORY_LIMITS});
+event('runtime-ready',{build:'campaign-fleet-0.4.0-24slots',airframes:fleet.allowed.size,slots:SLOT_COUNT,pages:PAGE_COUNT,caps:CATEGORY_LIMITS});
