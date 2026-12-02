@@ -1,0 +1,6 @@
+# Byte-exact inputs used by the portable launcher's integrity checks.
+native_core.js -text
+native_menu_agent.js -text
+shadow_agent.js -text
+catalog-native.json -text
+Setup-AC7-Steam.cmd -text
